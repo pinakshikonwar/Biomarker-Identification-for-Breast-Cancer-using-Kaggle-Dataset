@@ -1,0 +1,196 @@
+import pandas as pd
+# Load the dataset
+file_path = './METABRIC_RNA_Mutation.csv'
+data = pd.read_csv(file_path)
+# Display dataset info and first rows
+print(data.info())
+print(data.head())
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import LabelEncoder, StandardScaler
+# Separate features and target
+X = data.drop(columns=["chemotherapy", "patient_id"]) # Drop patient_id as it's not
+y = data["chemotherapy"]
+# Identify categorical and numerical columns
+categorical_columns = X.select_dtypes(include=['object']).columns
+numerical_columns = X.select_dtypes(include=['float64', 'int64']).columns
+# Encode categorical variables
+label_encoders = {}
+for col in categorical_columns:
+le = LabelEncoder()
+X[col] = le.fit_transform(X[col].astype(str))
+label_encoders[col] = le # Store the label encoder for each column
+# Fill missing values in numerical columns with the median
+X[numerical_columns] = X[numerical_columns].fillna(X[numerical_columns].median())
+# Scale the data
+scaler = StandardScaler()
+X[numerical_columns] = scaler.fit_transform(X[numerical_columns])
+from imblearn.over_sampling import SMOTE
+# Apply SMOTE
+smote = SMOTE(random_state=42)
+X_balanced, y_balanced = smote.fit_resample(X, y)
+# Verify balanced class distribution
+print("Balanced Class Distribution:")
+print(pd.Series(y_balanced).value_counts())
+# Split the data into train and test sets
+X_train, X_test, y_train, y_test = train_test_split(X_balanced, y_balanced, test_size
+X_train.shape, X_test.shape, y_train.shape, y_test.shape
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+from sklearn.feature_selection import SelectFromModel
+# Initialize the models
+rf_model = RandomForestClassifier(random_state=42)
+gb_model = GradientBoostingClassifier(random_state=42)
+# Fit the models to the training data
+rf_model.fit(X_train, y_train)
+gb_model.fit(X_train, y_train)
+# Extract feature importances
+rf_importances = rf_model.feature_importances_
+gb_importances = gb_model.feature_importances_
+# Define threshold for feature selection (e.g., top 20% features)
+threshold_rf = sorted(rf_importances, reverse=True)[int(0.2 * len(rf_importances))]
+threshold_gb = sorted(gb_importances, reverse=True)[int(0.2 * len(gb_importances))]
+# Select features based on threshold
+sfm_rf = SelectFromModel(rf_model, threshold=threshold_rf, prefit=True)
+sfm_gb = SelectFromModel(gb_model, threshold=threshold_gb, prefit=True)
+# Get the selected features for each model
+selected_features_rf = sfm_rf.get_support(indices=True)
+selected_features_gb = sfm_gb.get_support(indices=True)
+# Voting mechanism: combine selected features
+voted_features = list(set(selected_features_rf).union(set(selected_features_gb)))
+# Count of selected features by each method and after voting
+len(selected_features_rf), len(selected_features_gb), len(voted_features)
+import numpy as np
+# Average the feature importances from both models
+average_importances = (rf_importances + gb_importances) / 2
+# Sort features by average importance and select the top 20
+top_20_indices = np.argsort(average_importances)[-20:][::-1]
+top_20_features = X.columns[top_20_indices]
+# Display the selected top 20 features
+top_20_features.tolist()
+import matplotlib.pyplot as plt
+import numpy as np
+# Calculate average feature importance
+average_importances = (rf_importances + gb_importances) / 2
+# Get indices of top 20 features
+top_20_indices = np.argsort(average_importances)[-20:][::-1]
+top_20_features = X.columns[top_20_indices]
+top_20_importances = average_importances[top_20_indices]
+# Plot feature importance
+plt.figure(figsize=(10, 8))
+plt.barh(top_20_features, top_20_importances, color="skyblue")
+plt.xlabel("Feature Importance")
+#plt.title("Top 20 Features by Importance (Averaged between RF and GB)")
+plt.gca().invert_yaxis() # Invert y-axis to have the highest importance at the top
+plt.show()
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.svm import SVC
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, classification_report
+# Use only the top 20 selected features for training and testing
+X_train_top20 = X_train[top_20_features]
+X_test_top20 = X_test[top_20_features]
+# Initialize models
+knn = KNeighborsClassifier()
+svm = SVC()
+rf = RandomForestClassifier(random_state=42)
+# Train and evaluate KNN
+knn.fit(X_train_top20, y_train)
+y_pred_knn = knn.predict(X_test_top20)
+accuracy_knn = accuracy_score(y_test, y_pred_knn)
+report_knn = classification_report(y_test, y_pred_knn)
+# Train and evaluate SVM
+svm.fit(X_train_top20, y_train)
+y_pred_svm = svm.predict(X_test_top20)
+accuracy_svm = accuracy_score(y_test, y_pred_svm)
+report_svm = classification_report(y_test, y_pred_svm)
+# Train and evaluate Random Forest
+rf.fit(X_train_top20, y_train)
+y_pred_rf = rf.predict(X_test_top20)
+accuracy_rf = accuracy_score(y_test, y_pred_rf)
+report_rf = classification_report(y_test, y_pred_rf)
+# Display results
+print("KNN Accuracy:", accuracy_knn)
+print("KNN Classification Report:\n", report_knn)
+print("SVM Accuracy:", accuracy_svm)
+from sklearn.metrics import roc_curve, auc, RocCurveDisplay
+import matplotlib.pyplot as plt
+# Ensure the target variable is binary for ROC analysis
+# (If 'chemotherapy' is not binary, convert or binarize it as needed)
+# Plot ROC curves for each model
+plt.figure(figsize=(10, 8))
+# Initialize models
+models = {
+"K-Nearest Neighbors": KNeighborsClassifier(),
+"Support Vector Machine": SVC(probability=True), # Enable probability for ROC
+"Random Forest": RandomForestClassifier(random_state=42)
+}
+for model_name, model in models.items():
+# Fit model
+model.fit(X_train_top20, y_train)
+# Get prediction probabilities for the positive class
+y_proba = model.predict_proba(X_test_top20)[:, 1]
+# Compute ROC curve and AUC
+fpr, tpr, _ = roc_curve(y_test, y_proba)
+roc_auc = auc(fpr, tpr)
+# Plot ROC curve
+plt.plot(fpr, tpr, label=f'{model_name} (AUC = {roc_auc:.2f})')
+# Plot the diagonal line for random chance
+plt.plot([0, 1], [0, 1], color='gray', linestyle='--')
+# Customize plot
+plt.xlabel('False Positive Rate')
+plt.ylabel('True Positive Rate')
+plt.title('ROC Curve Analysis')
+plt.legend(loc="lower right")
+plt.show()
+import matplotlib.pyplot as plt
+import numpy as np
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
+# Initialize models
+models = {
+"K-Nearest Neighbor": KNeighborsClassifier(),
+"Support Vector Machine": SVC(),
+"Random Forest": RandomForestClassifier(random_state=42)
+}
+# Store metrics for each model
+metrics = {
+"Accuracy": [],
+"Precision": [],
+"Recall": [],
+"F1 Score": []
+}
+# Train each model and calculate metrics
+for model_name, model in models.items():
+model.fit(X_train_top20, y_train)
+y_pred = model.predict(X_test_top20)
+metrics["Accuracy"].append(accuracy_score(y_test, y_pred))
+metrics["Precision"].append(precision_score(y_test, y_pred))
+metrics["Recall"].append(recall_score(y_test, y_pred))
+metrics["F1 Score"].append(f1_score(y_test, y_pred))
+# Plotting the metrics
+labels = list(models.keys())
+x = np.arange(len(labels)) # label locations
+width = 0.2 # width of the bars
+fig, ax = plt.subplots(figsize=(10, 6))
+# Create bars for each metric
+ax.bar(x - width*1.5, metrics["Accuracy"], width, label='Accuracy', color='skyblue')
+ax.bar(x - width/2, metrics["Precision"], width, label='Precision', color='salmon')
+ax.bar(x + width/2, metrics["Recall"], width, label='Recall', color='lightgreen')
+ax.bar(x + width*1.5, metrics["F1 Score"], width, label='F1 Score', color='orange')
+# Add labels and title
+ax.set_xlabel('Model')
+ax.set_ylabel('Score')
+#ax.set_title('Model Comparison on Accuracy, Precision, Recall, and F1 Score')
+ax.set_xticks(x)
+ax.set_xticklabels(labels)
+ax.legend()
+plt.show()
+import seaborn as sns
+import matplotlib.pyplot as plt
+# Extract the top 20 features from the dataset
+top_20_data = X[top_20_features]
+# Compute the correlation matrix
+corr_matrix_top_20 = top_20_data.corr()
+# Plot the heatmap
+plt.figure(figsize=(12, 10))
+sns.heatmap(corr_matrix_top_20, annot=False, cmap='coolwarm', cbar=True, linewidths=0
+#plt.title("Correlation Heatmap of Top 20 Features")
+plt.show()
